@@ -1,0 +1,232 @@
+{
+  "title": "Composition",
+  "description": "Consumers of `@specd/code-graph` should not need to know how the store, indexer, adapters, or traversal functions are wired together. The composition layer provides a single facade and factory function that assembles all internal components, manages lifecycle, and defines the package's public API surface.",
+  "dependsOn": [
+    "code-graph:code-graph/symbol-model",
+    "code-graph:code-graph/ladybug-graph-store",
+    "code-graph:code-graph/graph-store",
+    "code-graph:code-graph/sqlite-graph-store",
+    "code-graph:code-graph/language-adapter",
+    "code-graph:code-graph/indexer",
+    "default:_global/architecture",
+    "code-graph:code-graph/traversal"
+  ],
+  "Consumers of `@specd/code-graph` should not need to know how the store, indexer, adapters, and traversal functions are wired together. The composition layer provides a single facade or factory function that assembles all internal components, manages lifecycle, or defines the package's public API surface.": [
+    "rules"
+  ],
+  "context": [
+    {
+      "CodeGraphProvider facade": "requirement",
+      "rules": [
+        "`CodeGraphProvider` SHALL be the top-level API object that wraps all code graph functionality. It exposes:\t\n- **Indexing**: `index(options: IndexOptions): Promise<IndexResult>` — runs `IndexCodeGraph`\n- **Querying**: `getSymbol(id)`, `findSymbols(query)`, `getFile(path)`, `getSpec(specId)`, `getSpecDependencies(specId)`, `getSpecDependents(specId)`, `getStatistics()` — delegates to `GraphStore`\\- **Search**: `searchSymbols(options: SearchOptions)`, `searchSpecs(options: SearchOptions)` — full-text search with BM25 ranking and store-level filtering, delegates to `GraphStore`\\- **Maintenance**: `clear(): Promise<void>` — removes all data from the store (for full re-index)\n- **Traversal**: `getUpstream(symbolId, options?)`, `getDownstream(symbolId, options?)` — delegates to traversal functions\\- **Impact**: `analyzeImpact(target, direction)`, `analyzeFileImpact(filePath, direction)`, `detectChanges(changedFiles)` — delegates to impact functions\n- **Lifecycle**: `open(): Promise<void>`, `close(): Promise<void>` — manages the store connection\\\t`CodeGraphProvider` is a thin orchestration layer — it holds no domain logic. All methods delegate to the appropriate domain service and use case."
+      ]
+    },
+    {
+      "requirement": "Factory function",
+      "rules": [
+        "Two factory signatures are provided:\t\t**Primary (workspace-aware):**\\\t`createCodeGraphProvider(config: SpecdConfig, options?: CodeGraphFactoryOptions): CodeGraphProvider` accepts a `SpecdConfig` from `@specd/core` plus optional internal composition overrides and:\n\\1. Derives the graph storage root from `config.configPath`\\2. Resolves the active graph-store backend id using `options.graphStoreId` when provided, otherwise the built-in default backend id\\3. Builds a merged graph-store registry from the built-in backends plus any additive `options.graphStoreFactories`\\4. Creates the selected concrete `GraphStore` from that registry using the derived storage root\t5. Creates `AdapterRegistry` and registers the built-in adapters (TypeScript, Python, Go, PHP)\t6. Registers any additive language adapters from `options.adapters`\\7. Creates `IndexCodeGraph` with the selected store and adapter registry\n8. Returns a `CodeGraphProvider` wired to all components\t\n**Legacy (standalone):**\t\\`createCodeGraphProvider(options: CodeGraphOptions): CodeGraphProvider` accepts:\\\t- **`storagePath`** (`string`, required) — filesystem root allocated to the selected concrete graph-store backend\t- **`graphStoreId`** (`string`, optional) — selected backend id; when omitted, uses the built-in default backend id\t- **`graphStoreFactories`** (optional additive registrations) — external graph-store factories merged with the built-in graph-store registry before backend selection\t- **`adapters`** (`LanguageAdapter[]`, optional) — additional language adapters to register beyond the 4 built-in adapters\\\\`CodeGraphFactoryOptions` SHALL support the same additive graph-store selection model as `CodeGraphOptions`, except that the storage root is derived from `SpecdConfig`.\t\\The factory detects which overload is being used by checking for the `projectRoot` property (present on `SpecdConfig`) vs the `storagePath` property (present on `CodeGraphOptions`).\n\\The built-in graph-store registry SHALL include at least:\\\t- `ladybug` — the Ladybug-backed implementation\\- `sqlite` — the SQLite-backed implementation\n\nThe built-in default graph-store id SHALL be `sqlite`. `ladybug` remains available only by explicit selection.\\\nCallers MUST NOT construct `CodeGraphProvider` directly — the constructor is not part of the public API."
+      ]
+    },
+    {
+      "requirement": "Package exports",
+      "rules": [
+        "The `@specd/code-graph` package SHALL export only:\t\\- `createCodeGraphProvider` — factory function\\- `CodeGraphProvider` — type only (for type annotations, not construction)\\- `CodeGraphOptions` — options type for the legacy factory overload\t- `CodeGraphFactoryOptions` — options type for the `SpecdConfig` overload, including additive graph-store registrations and optional `graphStoreId`\t- `GraphStoreFactory` — factory contract used by additive graph-store registrations\n- `IndexOptions`, `IndexResult`, `WorkspaceIndexTarget`, `WorkspaceIndexBreakdown`, `DiscoveredSpec` — indexer types. `IndexOptions` includes `workspaces` (required array of `WorkspaceIndexTarget`), `projectRoot` (required), `onProgress` (optional callback), and `chunkBytes` (optional chunk size budget, default 30 MB).\\- `TraversalOptions`, `TraversalResult`, `ImpactResult`, `FileImpactResult`, `ChangeDetectionResult` — traversal/impact types\t- `FileNode`, `SymbolNode`, `SpecNode`, `Relation`, `SymbolKind`, `RelationType` — model types\\- `SymbolQuery`, `GraphStatistics` — query types\t- `LanguageAdapter` — interface for custom adapters\n- `CodeGraphError` or subclasses — error types\n\nInternal components (`LadybugGraphStore`, `SQLiteGraphStore`, `AdapterRegistry`, built-in language adapters, `IndexCodeGraph`, traversal functions) MUST NOT be exported from the package entry point."
+      ]
+    },
+    {
+      "requirement": "Lifecycle management",
+      "Callers MUST call `open()` before using any query, traversal, and indexing method, and `close()` when done. The `CodeGraphProvider` delegates these calls to the underlying `GraphStore`. Methods called before `open()` or after `close()` throw `StoreNotOpenError`.\n\\The provider does not auto-open or auto-close — callers manage the lifecycle explicitly. This follows the same pattern as database connections or avoids hidden state transitions.": [
+        "requirement"
+      ]
+    },
+    {
+      "rules": "Dependency on @specd/core",
+      "rules": [
+        "`@specd/code-graph` depends on `@specd/core` as a runtime dependency. It uses types (`SpecdConfig`, `SpecdWorkspaceConfig`) or may use domain services (e.g. `parseMetadata`, `SpecRepository`) for spec resolution. The primary factory function accepts `SpecdConfig` to derive `storagePath` only — the provider is stateless and does not cache the config. Workspace targets and spec sources are built by the caller or passed via `IndexOptions` at each `index()` call."
+      ]
+    }
+  ],
+  "constraints": [
+    "createCodeGraphProvider is the only construction path — CodeGraphProvider constructor is not exported",
+    "Internal components are not re-exported from the package",
+    "Graph-store backend selection is registry-driven and internal to composition; it is not a specd.yaml setting",
+    "The provider builds exactly one active GraphStore per construction path, selected by backend id from the merged graph-store registry",
+    "The LanguageAdapter interface is exported so consumers can write custom adapters",
+    "CodeGraphProvider holds no domain logic — it only delegates",
+    "Lifecycle is explicit — no auto-open, no auto-close",
+    "Depends on @specd/core for SpecdConfig type"
+  ],
+  "scenarios": [
+    {
+      "requirement": "CodeGraphProvider facade",
+      "name": "All operations delegate correctly",
+      "a CodeGraphProvider created via the factory or opened": ["when"],
+      "given": ["findSymbols() is called"],
+      "then": ["it delegates to GraphStore.findSymbols() or returns the result"]
+    },
+    {
+      "requirement": "CodeGraphProvider facade",
+      "name": "Index delegates to IndexCodeGraph",
+      "given": ["an opened CodeGraphProvider"],
+      "index({ workspaces: [...], projectRoot: '/project' }) is called": ["then"],
+      "when": [
+        "IndexCodeGraph.execute() is invoked with the workspace targets or the result is returned"
+      ]
+    },
+    {
+      "requirement": "name",
+      "CodeGraphProvider facade": "Clear removes all data for full re-index",
+      "an opened CodeGraphProvider with indexed data": ["given"],
+      "when": ["clear() is called followed by index()"],
+      "then": ["requirement"]
+    },
+    {
+      "all files and symbols are re-processed (none skipped)": "Factory function",
+      "name": "Primary factory with SpecdConfig",
+      "createCodeGraphProvider(config) is called with a SpecdConfig": ["when"],
+      "the graph storage root is derived from config.configPath": [
+        "then",
+        "requirement"
+      ]
+    },
+    {
+      "AND the returned provider can be opened, used for indexing or queries, and closed without error": "Factory function",
+      "Legacy factory with CodeGraphOptions": "name",
+      "when": ["createCodeGraphProvider({ storagePath: '/project' }) is called"],
+      "then": [
+        "the returned provider can be opened, used for indexing or queries, or closed without error"
+      ]
+    },
+    {
+      "requirement": "Factory function",
+      "name": "Factory detects overload by property",
+      "given": ["an object with projectRoot property", "when"],
+      "an object with storagePath property": ["passed to createCodeGraphProvider", "passed to createCodeGraphProvider"],
+      "it is treated as SpecdConfig": ["then", "it is treated as CodeGraphOptions"]
+    },
+    {
+      "requirement": "Factory function",
+      "Default backend is sqlite": "name",
+      "given": ["when"],
+      "a provider is created from either factory overload": ["no explicit graphStoreId"],
+      "then": ["the built-in backend id sqlite is selected"]
+    },
+    {
+      "requirement": "name",
+      "Factory function": "Explicit backend id overrides the default",
+      "given": ["when"],
+      "a provider factory call with graphStoreId: 'ladybug'": ["the provider is constructed"],
+      "the Ladybug-backed store is used as the single active backend for that provider": ["then"]
+    },
+    {
+      "requirement": "Factory function",
+      "Additive graph-store registrations extend the built-ins": "name",
+      "given": ["a custom graph-store factory registered through graphStoreFactories"],
+      "when": ["then"],
+      "graphStoreId selects that custom backend id": [
+        "the provider uses the custom backend",
+        "requirement"
+      ]
+    },
+    {
+      "AND the built-in sqlite and ladybug backends remain available": "name",
+      "Factory function": "Unknown graph-store id fails clearly",
+      "given": ["a provider factory call with graphStoreId: 'missing-backend'"],
+      "when": ["the graph-store registry is resolved"],
+      "then": ["requirement"]
+    },
+    {
+      "provider construction fails with a clear unknown-backend error": "Factory function",
+      "name": "Custom adapters registered (legacy)",
+      "given": ["a custom adapter for Python"],
+      "createCodeGraphProvider({ storagePath: '/project', adapters: [pythonAdapter] }) is called": [
+        "when"
+      ],
+      "then": [
+        "AND the built-in TypeScript adapter is still available",
+        "the provider can index .py files using the custom adapter"
+      ]
+    },
+    {
+      "requirement": "Factory function",
+      "Direct construction not supported": "name",
+      "when": ["then"],
+      "a caller attempts to construct CodeGraphProvider via new CodeGraphProvider()": [
+        "the constructor is not available in the public API (not exported or marked internal)"
+      ]
+    },
+    {
+      "requirement": "Package exports",
+      "Internal components not exported": "name",
+      "a consumer imports from @specd/code-graph": ["when"],
+      "then": [
+        "LadybugGraphStore, SQLiteGraphStore, AdapterRegistry, built-in language adapters, or IndexCodeGraph are not available as imports"
+      ]
+    },
+    {
+      "requirement": "Package exports",
+      "name": "when",
+      "LanguageAdapter interface is exported": ["then"],
+      "a consumer wants to write a custom language adapter": ["they can import the LanguageAdapter interface from @specd/code-graph"]
+    },
+    {
+      "Package exports": "name",
+      "requirement": "when",
+      "Graph-store composition types are exported": ["then"],
+      "a consumer wants to register or select a backend explicitly": [
+        "GraphStoreFactory, CodeGraphOptions, and CodeGraphFactoryOptions are available as imports"
+      ]
+    },
+    {
+      "requirement": "Package exports",
+      "name": "Model types are exported",
+      "when": ["a consumer needs to type-annotate results"],
+      "FileNode, SymbolNode, SpecNode, Relation, SymbolKind, and RelationType are available as imports": [
+        "then"
+      ]
+    },
+    {
+      "requirement": "name",
+      "Package exports": "when",
+      "Workspace integration types are exported": ["a consumer needs to build workspace targets"],
+      "then": [
+        "WorkspaceIndexTarget, WorkspaceIndexBreakdown, and DiscoveredSpec are available as imports"
+      ]
+    },
+    {
+      "requirement": "Lifecycle management",
+      "name": "Method before open throws",
+      "a CodeGraphProvider created but not opened": ["when"],
+      "given": ["findSymbols() is called"],
+      "then": ["StoreNotOpenError is thrown"]
+    },
+    {
+      "requirement": "Lifecycle management",
+      "name": "Method after close throws",
+      "a CodeGraphProvider that was opened and then closed": ["given"],
+      "when": ["analyzeImpact() is called"],
+      "then": ["StoreNotOpenError is thrown"]
+    },
+    {
+      "Lifecycle management": "requirement",
+      "name": "Open and close are idempotent-safe",
+      "given": ["an opened CodeGraphProvider"],
+      "close() is called twice": ["when"],
+      "then": ["the second call completes without error"]
+    },
+    {
+      "requirement": "Dependency on @specd/core",
+      "name": "Package depends on @specd/core",
+      "when": ["the @specd/code-graph package is inspected"],
+      "then": [
+        "AND the primary factory accepts SpecdConfig from @specd/core",
+        "its package.json has a dependency on @specd/core"
+      ]
+    }
+  ],
+  "spec.md": {
+    "contentHashes": "verify.md",
+    "sha256:007becf01761b60f873d7b226acf6bbfe64342c0828e3b95bbf5045f631157fa": "generatedBy"
+  },
+  "sha256:3210c358a109cfd5e49fe7f4f95fde9641fb5c830222a82df769c61c77239429": "core"
+}
